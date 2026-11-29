@@ -25,6 +25,19 @@ int mock_request(struct diag_link *link, unsigned ecu,
 
     ++requests;
     *negative = 0;
+    if (scenario == 8) {
+        static const unsigned char expected[] = {0x22, 0xf1, 0x01};
+        static const unsigned char response[] = {0x62, 0xf1, 0x01, 0x42};
+        assert(ecu == 0x12);
+        assert(size == sizeof expected);
+        assert(!memcmp(uds, expected, sizeof expected));
+        assert(prefix_size == 3);
+        assert(!memcmp(prefix, response, 3));
+        assert(capacity >= sizeof response);
+        memcpy(reply, response, sizeof response);
+        return sizeof response;
+    }
+
 
     if (uds[0] == 0x2c && uds[1] == 3) {
         ++address;
@@ -230,6 +243,14 @@ int main(void)
         puts("Test 15 PASS: recorded identification is fail-closed");
     }
 
-    puts("ALL FIFTEEN TESTS PASSED");
+    scenario = 8;
+    address = requests = direct_reads = 0;
+    control((control_link)1, "--software-info", 0);
+    assert(requests == 1);
+    assert(address == 0);
+    assert(direct_reads == 0);
+    puts("Test 16 PASS: F101 read only; no profile detection or writes");
+
+    puts("ALL SIXTEEN TESTS PASSED");
     return 0;
 }

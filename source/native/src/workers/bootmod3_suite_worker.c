@@ -257,6 +257,26 @@ static void control(control_link fd, const char *mode, unsigned value) {
         else puts("Active Sound request could not be confirmed.");
         return;
     }
+    if (!strcmp(mode, "--software-info")) {
+        const unsigned char req[] = {0x22, 0xf1, 0x01};
+        const unsigned char ack[] = {0x62, 0xf1, 0x01};
+        negative = 0;
+        n = exchange(fd, 0x12, req, sizeof req,
+                     ack, sizeof ack, reply, sizeof reply,
+                     1600, &negative);
+
+        if (n > 3) {
+            printf("DME F101 data (%d bytes): ", n - 3);
+            for (int i = 3; i < n; ++i)
+                printf("%02X", reply[i]);
+            putchar('\n');
+        } else if (n == -2) {
+            printf("DME F101 read refused (NRC %02X).\n", negative);
+        } else {
+            puts("DME F101 read unavailable.");
+        }
+        return;
+    }
     const int profile=bm3_profile(fd);
     if (profile<0) return;
     if (!strcmp(mode,"--current-map")) {
@@ -315,9 +335,10 @@ int main(int argc,char **argv) {
         if (!strcmp(argv[i],"--port")) port=number(argv[i+1],1,65535);
         else return 2;
     }
-    if (strcmp(argv[3],"--current-map") && strcmp(argv[3],"--map") && strcmp(argv[3],"--flap") && strcmp(argv[3],"--sound") && strcmp(argv[3],"--burbles")) return 2;
+    if (strcmp(argv[3],"--software-info") && strcmp(argv[3],"--current-map") && strcmp(argv[3],"--map") && strcmp(argv[3],"--flap") && strcmp(argv[3],"--sound") && strcmp(argv[3],"--burbles")) return 2;
     value=number(argv[4],0,!strcmp(argv[3],"--map") ? 4 : !strcmp(argv[3],"--flap") ? 2 : !strcmp(argv[3],"--burbles") ? 3 : 1);
     if (!strcmp(argv[3],"--map") && !value) return 2;
+    if (!strcmp(argv[3],"--software-info") && value != 0) return 2;
     struct diag_link link;
     struct diag_link_cfg cfg;
     const int burbles = !strcmp(argv[3], "--burbles");
@@ -325,7 +346,7 @@ int main(int argc,char **argv) {
     memset(&cfg, 0, sizeof cfg);
     cfg.host = argv[2];
     cfg.port = port;
-    cfg.transport = burbles ? DIAG_HSFZ : DIAG_AUTO;
+    cfg.transport = (burbles || !strcmp(argv[3], "--software-info")) ? DIAG_HSFZ : DIAG_AUTO;
     cfg.kind = DIAG_ONESHOT;
     cfg.dsi_name = "bootmod3";
     diag_link_init(&link, &cfg);
