@@ -90,7 +90,23 @@ static int bm3_match(const unsigned char *marker) {
     return matched;
 }
 
-/* These locations are shared with EntryNav Bootmod3 Suite for automatic ROM lookup. */
+/*
+ * Recognise the captured S55 MEVD17.2.G CustomROM marker.
+ * Identification only: this does NOT select or authorise a control profile.
+ * The input is the 255-byte marker following the RoutineControl header.
+ */
+static int bm3_s55_customrom_signature(const unsigned char *marker, size_t size) {
+    static const char header[] = "#MEVD17.2.G________#C1#DST#BM3_";
+    static const char divider[] = "~|~________#";
+    static const char engine[] = "#500_S55_";
+
+    if (!marker || size != BM3_MARKER_SIZE) return 0;
+
+    return !memcmp(marker + 9, header, sizeof header - 1) &&
+           !memcmp(marker + 104, divider, sizeof divider - 1) &&
+           !memcmp(marker + 124, engine, sizeof engine - 1);
+}
+
 static int unsupported_marker_read(unsigned nrc) {
     return nrc==0x11 || nrc==0x12 || nrc==0x13 || nrc==0x31 || nrc==0x7e || nrc==0x7f;
 }
@@ -100,6 +116,7 @@ static void copy_marker_address(volatile unsigned char *field, const unsigned ch
     for (unsigned i=0; i<4; ++i) field[i]=address[i];
 }
 
+/* These locations are shared with EntryNav Bootmod3 Suite for automatic ROM lookup. */
 static int bm3_profile(control_link link) {
     static const unsigned char addresses[][4]={
         {0x80,0x7f,0xfe,0x50},{0x09,0x77,0xfe,0x4c},

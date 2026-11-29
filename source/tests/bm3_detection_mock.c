@@ -106,7 +106,14 @@ int main(void)
         memcpy(marker + 104, identity, sizeof identity - 1);
 
         assert(bm3_match(marker) == -1);
-        puts("Test 9 PASS: S55 identity does not falsely match a control profile");
+        assert(bm3_s55_customrom_signature(marker, sizeof marker));
+        assert(!bm3_s55_customrom_signature(NULL, sizeof marker));
+        assert(!bm3_s55_customrom_signature(marker, sizeof marker - 1));
+        assert(!bm3_s55_customrom_signature(marker, sizeof marker + 1));
+        marker[124] = 'X';
+        assert(!bm3_s55_customrom_signature(marker, sizeof marker));
+
+        puts("Test 9 PASS: S55 signature recognised, invalid inputs rejected, profile unverified");
     }
 
 
@@ -117,6 +124,7 @@ int main(void)
                sizeof("~|~_#F4C900001ABCDE")-1);
         assert(strcmp(profiles[5].rom, "F4C900001") == 0);
         assert(bm3_match(marker) == 5);
+        assert(!bm3_s55_customrom_signature(marker, sizeof marker));
         puts("Test 10 PASS: existing 64-byte binary layout");
     }
     {
@@ -126,6 +134,7 @@ int main(void)
                sizeof("~|~_#F4C9G5700ABCDE")-1);
         assert(strcmp(profiles[6].rom, "F4C9G5700") == 0);
         assert(bm3_match(marker) == 6);
+        assert(!bm3_s55_customrom_signature(marker, sizeof marker));
         puts("Test 11 PASS: existing 80-byte binary layout");
     }
     {
@@ -134,6 +143,7 @@ int main(void)
         memcpy(marker+32, "#F4C900001",
                sizeof("#F4C900001")-1);
         assert(bm3_match(marker) == 5);
+        assert(!bm3_s55_customrom_signature(marker, sizeof marker));
         puts("Test 12 PASS: existing legacy marker layout");
     }
 
