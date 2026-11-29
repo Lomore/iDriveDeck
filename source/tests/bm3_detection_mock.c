@@ -109,6 +109,34 @@ int main(void)
         puts("Test 9 PASS: S55 identity does not falsely match a control profile");
     }
 
-    puts("ALL NINE TESTS PASSED");
+
+    {
+        unsigned char marker[BM3_MARKER_SIZE] = {0};
+        memcpy(marker, "BM3_", 4);
+        memcpy(marker+68, "~|~_#F4C900001ABCDE",
+               sizeof("~|~_#F4C900001ABCDE")-1);
+        assert(strcmp(profiles[5].rom, "F4C900001") == 0);
+        assert(bm3_match(marker) == 5);
+        puts("Test 10 PASS: existing 64-byte binary layout");
+    }
+    {
+        unsigned char marker[BM3_MARKER_SIZE] = {0};
+        memcpy(marker, "BM3_", 4);
+        memcpy(marker+84, "~|~_#F4C9G5700ABCDE",
+               sizeof("~|~_#F4C9G5700ABCDE")-1);
+        assert(strcmp(profiles[6].rom, "F4C9G5700") == 0);
+        assert(bm3_match(marker) == 6);
+        puts("Test 11 PASS: existing 80-byte binary layout");
+    }
+    {
+        unsigned char marker[BM3_MARKER_SIZE] = {0};
+        memcpy(marker, "BM3_R", 5);
+        memcpy(marker+32, "#F4C900001",
+               sizeof("#F4C900001")-1);
+        assert(bm3_match(marker) == 5);
+        puts("Test 12 PASS: existing legacy marker layout");
+    }
+
+    puts("ALL TWELVE TESTS PASSED");
     return 0;
 }
