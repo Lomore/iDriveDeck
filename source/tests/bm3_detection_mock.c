@@ -147,6 +147,29 @@ int main(void)
         puts("Test 12 PASS: existing legacy marker layout");
     }
 
-    puts("ALL TWELVE TESTS PASSED");
+
+    {
+        unsigned char reply[5 + BM3_MARKER_SIZE] = {0};
+        const unsigned char prefix[] = {
+            0x71, 0x01, 0x02, 0x05, 0xff
+        };
+
+        memcpy(reply, prefix, sizeof prefix);
+        memcpy(reply + 5 + 9,
+               "#MEVD17.2.G________#C1#DST#BM3_", 32);
+        memcpy(reply + 5 + 104, "~|~________#", 13);
+        memcpy(reply + 5 + 124, "#500_S55_", 9);
+
+        assert(bm3_s55_identify_reply(reply, sizeof reply));
+        assert(!bm3_s55_identify_reply(NULL, sizeof reply));
+        assert(!bm3_s55_identify_reply(reply, sizeof reply - 1));
+
+        reply[4] = 0;
+        assert(!bm3_s55_identify_reply(reply, sizeof reply));
+
+        puts("Test 13 PASS: S55 response framing validated");
+    }
+
+    puts("ALL THIRTEEN TESTS PASSED");
     return 0;
 }

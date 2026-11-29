@@ -107,6 +107,23 @@ static int bm3_s55_customrom_signature(const unsigned char *marker, size_t size)
            !memcmp(marker + 124, engine, sizeof engine - 1);
 }
 
+/*
+ * Validate the captured S55 RoutineControl identification response.
+ * Offline recognition only; does not enable any DME controls.
+ */
+static int bm3_s55_identify_reply(const unsigned char *reply, size_t size) {
+    static const unsigned char prefix[] = {
+        0x71, 0x01, 0x02, 0x05, 0xff
+    };
+
+    if (!reply || size != sizeof prefix + BM3_MARKER_SIZE)
+        return 0;
+
+    return !memcmp(reply, prefix, sizeof prefix) &&
+           bm3_s55_customrom_signature(
+               reply + sizeof prefix, BM3_MARKER_SIZE);
+}
+
 static int unsupported_marker_read(unsigned nrc) {
     return nrc==0x11 || nrc==0x12 || nrc==0x13 || nrc==0x31 || nrc==0x7e || nrc==0x7f;
 }
