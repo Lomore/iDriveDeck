@@ -96,6 +96,19 @@ int main(void)
     assert(direct_reads == 4);
     assert(requests == 12);
 
-    puts("ALL EIGHT TESTS PASSED");
+
+    {
+        unsigned char marker[BM3_MARKER_SIZE];
+        memset(marker, 0xff, sizeof marker);
+        const char signature[] = "#MEVD17.2.G________#C1#DST#BM3_";
+        const char identity[] = "~|~________#6MC9ECCB#500_S55_BG2_EU6_DKG_239";
+        memcpy(marker + 9, signature, sizeof signature - 1);
+        memcpy(marker + 104, identity, sizeof identity - 1);
+
+        assert(bm3_match(marker) == -1);
+        puts("Test 9 PASS: S55 identity does not falsely match a control profile");
+    }
+
+    puts("ALL NINE TESTS PASSED");
     return 0;
 }
