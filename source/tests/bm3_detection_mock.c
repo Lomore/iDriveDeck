@@ -38,6 +38,10 @@ int mock_request(struct diag_link *link, unsigned ecu,
             *negative = 0x13;
             return -2;
         }
+        if (scenario == 7) {
+            *negative = 0x31;
+            return -2;
+        }
         if (scenario == 4 && address == 1) return -3;
         return 4;
     }
@@ -47,6 +51,12 @@ int mock_request(struct diag_link *link, unsigned ecu,
         if (offset == 1) ++direct_reads;
         if (scenario == 5 && address == 1 && uds[0] == 0x22) return -3;
         if (scenario == 6 && address == 1 && uds[0] == 0x23) return -3;
+
+        if (scenario == 7) {
+            memset(reply, 0xff, 255 + offset);
+            reply[0] = 0x63;
+            return 255 + offset;
+        }
 
         memset(reply, 0, 255 + offset);
         memcpy(reply + offset, "BM3_R\0marker #020000", 20);
@@ -82,6 +92,10 @@ int main(void)
     check(5, 2, 2);   /* DID read failure */
     check(6, 2, 2);   /* Direct read failure */
 
-    puts("ALL SEVEN TESTS PASSED");
+    check(7, -1, 4);  /* Captured S55 failure */
+    assert(direct_reads == 4);
+    assert(requests == 12);
+
+    puts("ALL EIGHT TESTS PASSED");
     return 0;
 }
