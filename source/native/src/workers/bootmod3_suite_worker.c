@@ -113,17 +113,31 @@ static int bm3_profile(control_link link) {
         unsigned char define[]={0x2c,2,0xf3,1,0x24,0,0,0,0,0,BM3_MARKER_SIZE};
         unsigned char direct[]={0x23,0x14,0,0,0,0,BM3_MARKER_SIZE};
         unsigned negative, offset=3;
+        fprintf(stderr,"[BM3] address %u: %02X%02X%02X%02X\n",
+                i+1,addresses[i][0],addresses[i][1],addresses[i][2],addresses[i][3]);
         copy_marker_address(define+5,addresses[i]);
         copy_marker_address(direct+2,addresses[i]);
         // Defining F301 again appends data unless the previous range is cleared.
         int n=exchange(link,0x12,clear,sizeof clear,cleared,sizeof cleared,reply,sizeof reply,1600,&negative);
-        if (n>=4) n=exchange(link,0x12,define,sizeof define,defined,sizeof defined,reply,sizeof reply,1600,&negative);
-        if (n>=4) n=exchange(link,0x12,read,sizeof read,prefix,sizeof prefix,reply,sizeof reply,1600,&negative);
+        fprintf(stderr,"[BM3] clear: result=%d NRC=%02X\n",n,negative);
+        if (n>=4) {
+            n=exchange(link,0x12,define,sizeof define,defined,sizeof defined,reply,sizeof reply,1600,&negative);
+            fprintf(stderr,"[BM3] define: result=%d NRC=%02X\n",n,negative);
+        }
+        if (n>=4) {
+            n=exchange(link,0x12,read,sizeof read,prefix,sizeof prefix,reply,sizeof reply,1600,&negative);
+            fprintf(stderr,"[BM3] DID read: result=%d NRC=%02X\n",n,negative);
+        }
         if (n==-2 && unsupported_marker_read(negative)) {
             offset=1;
             n=exchange(link,0x12,direct,sizeof direct,direct_ack,sizeof direct_ack,reply,sizeof reply,1600,&negative);
+            fprintf(stderr,"[BM3] direct read: result=%d NRC=%02X\n",n,negative);
         }
         if (n==-2 && unsupported_marker_read(negative)) continue;
+        if (n==-3) {
+            fprintf(stderr, "[BM3] request failed but MOST link retained; trying next address\n");
+            continue;
+        }
         if (n<0) {
             if (n==-2) printf("CustomROM identification refused (NRC %02X).\n",negative);
             else puts("No Bootmod3 CustomROM identification reply.");

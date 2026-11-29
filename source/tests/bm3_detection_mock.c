@@ -1,0 +1,87 @@
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <signal.h>
+
+volatile sig_atomic_t diag_running = 1;
+
+#define main original_worker_main
+#define diag_link_request mock_request
+#include "../native/src/workers/bootmod3_suite_worker.c"
+#undef diag_link_request
+#undef main
+
+static int scenario, address, requests, direct_reads;
+
+int mock_request(struct diag_link *link, unsigned ecu,
+                 const unsigned char *uds, unsigned size,
+                 const unsigned char *prefix, unsigned prefix_size,
+                 unsigned char *reply, unsigned capacity,
+                 unsigned timeout, unsigned *negative)
+{
+    (void)link; (void)ecu; (void)size;
+    (void)prefix; (void)prefix_size;
+    (void)capacity; (void)timeout;
+
+    ++requests;
+    *negative = 0;
+
+    if (uds[0] == 0x2c && uds[1] == 3) {
+        ++address;
+        if (scenario == 1 && address == 1) return -3;
+        if (scenario == 2 && address == 1) return -1;
+        return 4;
+    }
+
+    if (uds[0] == 0x2c && uds[1] == 2) {
+        if ((scenario == 3 || scenario == 6) && address == 1) {
+            *negative = 0x13;
+            return -2;
+        }
+        if (scenario == 4 && address == 1) return -3;
+        return 4;
+    }
+
+    if (uds[0] == 0x22 || uds[0] == 0x23) {
+        int offset = uds[0] == 0x22 ? 3 : 1;
+        if (offset == 1) ++direct_reads;
+        if (scenario == 5 && address == 1 && uds[0] == 0x22) return -3;
+        if (scenario == 6 && address == 1 && uds[0] == 0x23) return -3;
+
+        memset(reply, 0, 255 + offset);
+        memcpy(reply + offset, "BM3_R\0marker #020000", 20);
+        return 255 + offset;
+    }
+
+    assert(!"Unexpected diagnostic request");
+    return -1;
+}
+
+static void check(int test, int expected, int expected_address)
+{
+    scenario = test;
+    address = requests = direct_reads = 0;
+
+    int result = bm3_profile((control_link)1);
+
+    assert(result == expected);
+    assert(address == expected_address);
+
+    printf("Test %d PASS: profile=%d, addresses=%d, requests=%d\n",
+           test + 1, result, address, requests);
+}
+
+int main(void)
+{
+    check(0, 2, 1);   /* Normal recognition */
+    check(1, 2, 2);   /* Recoverable MOST failure */
+    check(2, -1, 1);  /* Genuine connection loss */
+    check(3, 2, 1);   /* Direct-read fallback */
+
+    check(4, 2, 2);   /* Define request failure */
+    check(5, 2, 2);   /* DID read failure */
+    check(6, 2, 2);   /* Direct read failure */
+
+    puts("ALL SEVEN TESTS PASSED");
+    return 0;
+}
