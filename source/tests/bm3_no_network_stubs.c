@@ -41,3 +41,15 @@ int diag_link_request(struct diag_link *link, unsigned ecu,
     forbidden();
     return -1;
 }
+
+/*
+ * Offline CLI has no diagnostic transport.
+ * Report MOST to prevent accidental live S55 identification.
+ */
+struct diag_link;
+
+int diag_link_on_most(const struct diag_link *link)
+{
+    (void)link;
+    return 1;
+}

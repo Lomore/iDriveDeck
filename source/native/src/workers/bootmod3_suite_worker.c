@@ -109,7 +109,7 @@ static int bm3_s55_customrom_signature(const unsigned char *marker, size_t size)
 
 /*
  * Validate the captured S55 RoutineControl identification response.
- * Offline recognition only; does not enable any DME controls.
+ * Recognition alone does not authorise DME controls.
  */
 static int bm3_s55_identify_reply(const unsigned char *reply, size_t size) {
     static const unsigned char prefix[] = {
@@ -147,6 +147,75 @@ static int unsupported_marker_read(unsigned nrc) {
 static void copy_marker_address(volatile unsigned char *field, const unsigned char *address) {
     /* These packet fields may be unaligned on QNX ARM. Keep the stores byte-wide. */
     for (unsigned i=0; i<4; ++i) field[i]=address[i];
+}
+
+
+/*
+ * S55 MEVD17.2.G fallback, limited to the SWFL element captured
+ * from the development vehicle. Unknown software fails closed.
+ *
+ * Existing B58/S58 detection takes priority and remains unchanged.
+ */
+static int bm3_s55_profile(control_link link) {
+    /* S55 identification was verified over HSFZ, not MOST. */
+    if (diag_link_on_most(link)) return -1;
+    static const unsigned char software_req[] = {0x22, 0xf1, 0x01};
+    static const unsigned char software_ack[] = {0x62, 0xf1, 0x01};
+    static const unsigned char supported_swfl[] = {
+        0x08, 0x00, 0x00, 0x40, 0x01, 0x1e, 0x00, 0x01
+    };
+    static const unsigned char routine_ack[] = {
+        0x71, 0x01, 0x02, 0x05
+    };
+
+    unsigned char reply[512];
+    unsigned negative = 0;
+
+    int n = exchange(link, 0x12, software_req, sizeof software_req,
+                     software_ack, sizeof software_ack,
+                     reply, sizeof reply, 1600, &negative);
+
+    if (n < 3 + (int)sizeof supported_swfl)
+        return -1;
+
+    size_t element = (size_t)n;
+
+    for (size_t i = 3; i + sizeof supported_swfl <= (size_t)n; ++i) {
+        if (!memcmp(reply + i, supported_swfl, sizeof supported_swfl)) {
+            element = i;
+            break;
+        }
+    }
+
+    if (element == (size_t)n)
+        return -1;
+
+    unsigned char routine_req[4 + sizeof supported_swfl] = {
+        0x31, 0x01, 0x02, 0x05
+    };
+
+    memcpy(routine_req + 4, reply + element, sizeof supported_swfl);
+
+    negative = 0;
+    n = exchange(link, 0x12, routine_req, sizeof routine_req,
+                 routine_ack, sizeof routine_ack,
+                 reply, sizeof reply, 1600, &negative);
+
+    if (n < 0 || !bm3_s55_identify_reply(reply, (size_t)n))
+        return -1;
+
+    /*
+     * Both existing profiles have the same control addresses.
+     * Select 020000, verified against the captured S55 commands.
+     */
+    for (size_t i = 0; i < sizeof profiles / sizeof profiles[0]; ++i) {
+        if (!strcmp(profiles[i].rom, "020000")) {
+            fprintf(stderr, "[BM3] S55 CustomROM signature verified.\n");
+            return (int)i;
+        }
+    }
+
+    return -1;
 }
 
 /* These locations are shared with EntryNav Bootmod3 Suite for automatic ROM lookup. */
@@ -198,6 +267,12 @@ static int bm3_profile(control_link link) {
             if (matched>=0) return matched;
         }
     }
+    if (diag_running) {
+        const int s55 = bm3_s55_profile(link);
+        if (s55 >= 0)
+            return s55;
+    }
+
     puts("This Bootmod3 CustomROM is outside the supported profile list.");
     return -1;
 }

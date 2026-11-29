@@ -154,6 +154,59 @@ class DriveAppsTest(unittest.TestCase):
             self.assertGreater(sampled_ms, 0)
             self.assertEqual((rpm, speed), (-1, 97))
 
+
+    def test_bm3_s55_hsfz_fallback(self):
+        """S55 CustomROM detection through the real HSFZ worker."""
+        marker = bytearray(255)
+        marker[9:40] = b"#MEVD17.2.G________#C1#DST#BM3_"
+        marker[104:116] = b"~|~________#"
+        marker[124:133] = b"#500_S55_"
+
+        response = bytes.fromhex("71 01 02 05 FF") + bytes(marker)
+        self.assertEqual(len(response), 260)
+
+        f101 = bytes.fromhex(
+            "62 F1 01 01 01 00 05 17 11 30 8F 04 D2 01 00 00 "
+            "10 00 00 00 01 00 00 19 DE 0A 13 01 06 00 00 1A "
+            "90 3C 00 01 08 00 00 20 00 1E 00 01 08 00 00 40 "
+            "01 1E 00 01 05 00 00 0B 0A 00 34 01"
+        )
+
+        transactions = []
+        for address in (
+            "807ffe50", "0977fe4c", "801ffdac", "8005fe1e"
+        ):
+            transactions.extend([
+                BM3_CLEAR,
+                ("2c02f30124" + address + "00ff", ["7f2c31"]),
+                ("2314" + address + "ff", ["7f2331"]),
+            ])
+
+        transactions.extend([
+            ("22f101", [f101.hex()]),
+            ("3101020508000040011e0001", [response.hex()]),
+        ])
+
+        # Valid CustomROM: automatically select the S55 map address.
+        result = self.run_worker(
+            "bootmod3", ["--current-map", "0"],
+            transactions + [("2314d001600601", ["6302"])]
+        )
+        self.assertEqual(result, "Current map: 3\n")
+
+        # Invalid signature: reject profile, issue no map request.
+        invalid = bytearray(response)
+        invalid[5 + 124] = ord("X")
+
+        rejected = transactions[:-1] + [
+            (transactions[-1][0], [invalid.hex()])
+        ]
+
+        result = self.run_worker(
+            "bootmod3", ["--current-map", "0"], rejected
+        )
+        self.assertIn("outside the supported profile list", result)
+
     def test_bm3_current_map_uses_direct_read_when_dynamic_did_is_unsupported(self):
         marker=bytearray(255)
         marker[:4]=b"BM3_"
