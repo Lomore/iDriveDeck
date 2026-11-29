@@ -124,6 +124,22 @@ static int bm3_s55_identify_reply(const unsigned char *reply, size_t size) {
                reply + sizeof prefix, BM3_MARKER_SIZE);
 }
 
+/*
+ * Inspect a previously recorded identification reply.
+ * No diagnostic connection or DME requests are performed.
+ */
+static int bm3_identify_recorded_reply(FILE *stream) {
+    unsigned char reply[5 + BM3_MARKER_SIZE + 1];
+
+    if (!stream) return 0;
+
+    const size_t n = fread(reply, 1, sizeof reply, stream);
+    if (ferror(stream)) return 0;
+
+    return n == 5 + BM3_MARKER_SIZE &&
+           bm3_s55_identify_reply(reply, n);
+}
+
 static int unsupported_marker_read(unsigned nrc) {
     return nrc==0x11 || nrc==0x12 || nrc==0x13 || nrc==0x31 || nrc==0x7e || nrc==0x7f;
 }
@@ -282,6 +298,17 @@ static void control(control_link fd, const char *mode, unsigned value) {
 
 int main(int argc,char **argv) {
     unsigned value, port=6801;
+    if (argc == 2 && !strcmp(argv[1], "--identify-recorded")) {
+        if (bm3_identify_recorded_reply(stdin)) {
+            puts("S55 CustomROM signature detected. "
+                 "Control profile unverified; "
+                 "ROM-dependent controls not authorised.");
+            return 0;
+        }
+        puts("Recorded identification response unsupported. "
+             "No control profile authorised.");
+        return 1;
+    }
     if (argc<5 || strcmp(argv[1],"--host")) return 2;
     for (int i=5;i<argc;i+=2) {
         if (i+1>=argc) return 2;
