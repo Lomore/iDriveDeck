@@ -170,6 +170,26 @@ int main(void)
         puts("Test 13 PASS: S55 response framing validated");
     }
 
-    puts("ALL THIRTEEN TESTS PASSED");
+
+    {
+        unsigned char marker[BM3_MARKER_SIZE] = {0};
+        memcpy(marker, "BM3_", 4);
+        marker[101] = '#';
+        memcpy(marker + 102, "F4C900001ABCDE_", 15);
+
+        assert(bm3_match(marker) == 5);
+        assert(!bm3_s55_customrom_signature(marker, sizeof marker));
+
+        marker[116] = 'X';
+        assert(bm3_match(marker) == -1);
+
+        marker[116] = '_';
+        marker[50] = '#';
+        assert(bm3_match(marker) == -1);
+
+        puts("Test 14 PASS: S58 marker layout and malformed responses");
+    }
+
+    puts("ALL FOURTEEN TESTS PASSED");
     return 0;
 }
