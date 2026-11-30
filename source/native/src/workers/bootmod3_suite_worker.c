@@ -150,15 +150,40 @@ static void copy_marker_address(volatile unsigned char *field, const unsigned ch
 }
 
 
+enum s55_profile_result {
+    S55_NOT_CANDIDATE = -1,
+    S55_TRANSPORT_FAILURE = -2,
+    S55_REQUEST_REFUSED = -3,
+    S55_INVALID_RESPONSE = -4
+};
+
+struct s55_profile_status {
+    const char *stage;
+    int result;
+    unsigned negative;
+    int candidate;
+};
+
+static int s55_failure(int result, struct s55_profile_status *status,
+                       const char *stage, int exchange_result, unsigned negative) {
+    if (status) {
+        status->stage=stage;
+        status->result=exchange_result;
+        status->negative=negative;
+    }
+    fprintf(stderr,"[BM3] S55 %s: result=%d NRC=%02X\n",stage,exchange_result,negative);
+    return result;
+}
+
 /*
- * S55 MEVD17.2.G fallback, limited to the SWFL element captured
- * from the development vehicle. Unknown software fails closed.
- *
- * Existing B58/S58 detection takes priority and remains unchanged.
+ * S55 MEVD17.2.G identification, limited to the exact SWFL element and
+ * CustomROM signature captured from the development vehicle. Unknown software
+ * and every uncertain response fail closed.
  */
-static int bm3_s55_profile(control_link link, int allow_most) {
+static int bm3_s55_profile(control_link link, int allow_most, struct s55_profile_status *status) {
     /* Callers must explicitly opt into the vehicle-validated S55 MOST profile. */
-    if (diag_link_on_most(link) && !allow_most) return -1;
+    if (status) memset(status,0,sizeof *status);
+    if (diag_link_on_most(link) && !allow_most) return S55_NOT_CANDIDATE;
     static const unsigned char software_req[] = {0x22, 0xf1, 0x01};
     static const unsigned char software_ack[] = {0x62, 0xf1, 0x01};
     static const unsigned char supported_swfl[] = {
@@ -175,8 +200,14 @@ static int bm3_s55_profile(control_link link, int allow_most) {
                      software_ack, sizeof software_ack,
                      reply, sizeof reply, 1600, &negative);
 
+    if (n < 0) {
+        if (n == -2 && unsupported_marker_read(negative))
+            return s55_failure(S55_NOT_CANDIDATE,status,"software-info",n,negative);
+        return s55_failure(n == -2 ? S55_REQUEST_REFUSED : S55_TRANSPORT_FAILURE,
+                           status,"software-info",n,negative);
+    }
     if (n < 3 + (int)sizeof supported_swfl)
-        return -1;
+        return s55_failure(S55_INVALID_RESPONSE,status,"software-info",n,0);
 
     size_t element = (size_t)n;
 
@@ -188,7 +219,8 @@ static int bm3_s55_profile(control_link link, int allow_most) {
     }
 
     if (element == (size_t)n)
-        return -1;
+        return s55_failure(S55_NOT_CANDIDATE,status,"software-match",n,0);
+    if (status) status->candidate=1;
 
     unsigned char routine_req[4 + sizeof supported_swfl] = {
         0x31, 0x01, 0x02, 0x05
@@ -201,8 +233,11 @@ static int bm3_s55_profile(control_link link, int allow_most) {
                  routine_ack, sizeof routine_ack,
                  reply, sizeof reply, 1600, &negative);
 
-    if (n < 0 || !bm3_s55_identify_reply(reply, (size_t)n))
-        return -1;
+    if (n < 0)
+        return s55_failure(n == -2 ? S55_REQUEST_REFUSED : S55_TRANSPORT_FAILURE,
+                           status,"signature",n,negative);
+    if (!bm3_s55_identify_reply(reply, (size_t)n))
+        return s55_failure(S55_INVALID_RESPONSE,status,"signature",n,0);
 
     /*
      * Both existing profiles have the same control addresses.
@@ -215,7 +250,19 @@ static int bm3_s55_profile(control_link link, int allow_most) {
         }
     }
 
-    return -1;
+    return s55_failure(S55_INVALID_RESPONSE,status,"profile-table",0,0);
+}
+
+static void report_s55_failure(const struct s55_profile_status *status) {
+    const char *stage=status && status->stage ? status->stage : "identification";
+    if (status && status->result == -2)
+        printf("S55 CustomROM identification refused during %s (NRC %02X). Controls disabled.\n",
+               stage,status->negative);
+    else if (status && status->result >= 0)
+        printf("S55 CustomROM %s response was invalid. Controls disabled.\n",stage);
+    else
+        printf("S55 CustomROM identification temporarily unavailable during %s. Controls disabled.\n",
+               stage);
 }
 
 /* These locations are shared with EntryNav Bootmod3 Suite for automatic ROM lookup. */
@@ -269,10 +316,15 @@ static int bm3_profile(control_link link, int allow_s55_most, int *s55_profile) 
         }
     }
     if (diag_running) {
-        const int s55 = bm3_s55_profile(link, allow_s55_most);
+        struct s55_profile_status status;
+        const int s55 = bm3_s55_profile(link, allow_s55_most,&status);
         if (s55 >= 0) {
             if (s55_profile) *s55_profile=1;
             return s55;
+        }
+        if (s55 != S55_NOT_CANDIDATE) {
+            report_s55_failure(&status);
+            return -1;
         }
     }
 
@@ -478,9 +530,12 @@ static int probe_s55_most(int probe_mode) {
     } else if (!diag_link_up(&link)) {
         puts("MOST diagnostic tunnel unavailable.");
     } else {
-        profile = bm3_s55_profile(&link, 1);
+        struct s55_profile_status status;
+        profile = bm3_s55_profile(&link,1,&status);
         if (profile < 0) {
-            puts("S55 CustomROM signature was not verified over MOST. No controls were sent.");
+            if (profile == S55_NOT_CANDIDATE)
+                puts("S55 software profile was not detected over MOST. No controls were sent.");
+            else report_s55_failure(&status);
         } else if (probe_mode == 0) {
             puts("S55 CustomROM signature verified over MOST (read-only probe). No controls were sent.");
             success = 1;

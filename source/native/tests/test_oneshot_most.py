@@ -104,7 +104,7 @@ class ControlsMostTest(unittest.TestCase):
         self.assertIn("transport: MOST", r.stderr)
         self.assertEqual(
             r.stdout.strip(),
-            "S55 CustomROM signature was not verified over MOST. No controls were sent.",
+            "S55 CustomROM signature response was invalid. Controls disabled.",
         )
 
     def test_bootmod3_s55_current_map_read_only_most_probe(self):
@@ -157,7 +157,7 @@ class ControlsMostTest(unittest.TestCase):
                 self.assertIn("transport: MOST", r.stderr)
                 self.assertEqual(
                     r.stdout.strip(),
-                    "This Bootmod3 CustomROM is outside the supported profile list.",
+                    "S55 CustomROM signature response was invalid. Controls disabled.",
                 )
 
     def test_bootmod3_s55_read_only_most_survey(self):
@@ -170,6 +170,37 @@ class ControlsMostTest(unittest.TestCase):
         self.assertEqual(r.stdout.count("AFR sample "), 8)
         self.assertIn("Engine fault response: 11 bytes, status mask FF", r.stdout)
         self.assertTrue(r.stdout.rstrip().endswith("Survey complete. No control writes were sent."))
+
+    def test_contention_logger_covers_shared_gauge_and_s55_requests(self):
+        r = run("most-contention-logger", ["--run", "1", "1"], "bm3-s55")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("transport: MOST", r.stderr)
+        self.assertIn("request=gauge-did-4201", r.stdout)
+        self.assertIn("request=obd-rpm-010c", r.stdout)
+        self.assertIn("request=s55-software-f101", r.stdout)
+        self.assertIn("request=s55-signature-0205", r.stdout)
+        self.assertIn("summary replies=4 refused=0 timeout_or_unmatched=0 lost=0 invalid=0", r.stdout)
+        self.assertTrue(r.stdout.rstrip().endswith("Logger complete. No control writes were sent."))
+
+    def test_contention_logger_detaches_and_records_completion(self):
+        label = f"host-test-{os.getpid()}"
+        log = Path("/tmp") / f"most-contention-{label}.log"
+        status = Path("/tmp") / f"most-contention-{label}.status"
+        log.unlink(missing_ok=True)
+        status.unlink(missing_ok=True)
+        try:
+            r = run("most-contention-logger", ["--schedule", "1", "1", "1", label], "bm3-s55")
+            self.assertEqual(r.returncode, 0)
+            self.assertIn("Logger scheduled in 1 seconds", r.stdout)
+            for _ in range(100):
+                if status.exists() and status.read_text().startswith("complete exit=0"):
+                    break
+                time.sleep(0.05)
+            self.assertEqual(status.read_text(), "complete exit=0\n")
+            self.assertIn("request=gauge-did-4201", log.read_text())
+        finally:
+            log.unlink(missing_ok=True)
+            status.unlink(missing_ok=True)
 
     def test_integrated_exhaust_fallback(self):
         for mode, label in enumerate(("auto", "open", "closed")):

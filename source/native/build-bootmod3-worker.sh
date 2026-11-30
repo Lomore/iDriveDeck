@@ -14,3 +14,10 @@ qcc -V4.4.2,gcc_ntoarmv7le -Wc,-std=c99 -include stddef.h \
     src/workers/bootmod3_suite_worker.c \
     src/common/gauge_core.c src/common/diag_link.c src/common/most/*.c \
     -Lout -lm -lsocket -o out/bootmod3-qnx
+
+qcc -V4.4.2,gcc_ntoarmv7le -Wc,-std=c99 -include stddef.h \
+    -mno-unaligned-access -Wall -Wextra -Werror \
+    -Isrc/common -Isrc/ipc -Isrc/workers -O2 \
+    src/workers/most_contention_logger.c \
+    src/common/gauge_core.c src/common/diag_link.c src/common/most/*.c \
+    -Lout -lm -lsocket -o out/most-contention-logger-qnx

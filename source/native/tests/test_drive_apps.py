@@ -205,7 +205,7 @@ class DriveAppsTest(unittest.TestCase):
         result = self.run_worker(
             "bootmod3", ["--current-map", "0"], rejected
         )
-        self.assertIn("outside the supported profile list", result)
+        self.assertEqual(result,"S55 CustomROM signature response was invalid. Controls disabled.\n")
 
     def test_bm3_current_map_uses_direct_read_when_dynamic_did_is_unsupported(self):
         marker=bytearray(255)
