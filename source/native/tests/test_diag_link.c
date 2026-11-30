@@ -280,7 +280,7 @@ static void test_most_slot_echo(void)
     finish(&l);
 }
 
-static void test_most_timeout_is_minus3_and_kept(void)
+static void test_most_contention_cools_down_and_recovers(void)
 {
     struct diag_link l;
     unsigned char reply[64];
@@ -288,10 +288,16 @@ static void test_most_timeout_is_minus3_and_kept(void)
     start(&l, "up", 0, 6801, DIAG_AUTO, DIAG_LOOP, 0);
     CHECK(diag_link_up(&l) == 1);
     fake_dme_silent_window(1, 1);
+    fake_dme_route_refuse_window(2, 1);
     t0 = bd_mono_ms();
     CHECK(read_4201(&l, 250, reply) == -3);
     CHECK(bd_mono_ms() - t0 >= 1900);   /* max(timeout_ms, 2000) */
+    t0 = bd_mono_ms();
+    CHECK(read_4201(&l, 250, reply) == -3); /* outer route refusal after the cooldown */
+    CHECK(bd_mono_ms() - t0 >= 1200);
+    t0 = bd_mono_ms();
     CHECK(read_4201(&l, 250, reply) == 5);
+    CHECK(bd_mono_ms() - t0 >= 1200);   /* a refusal gets the same bounded recovery window */
     CHECK(!diag_link_lost(&l));
     CHECK(diag_link_up(&l) == 1);
     diag_link_drop(&l);   /* nothing on MOST */
@@ -655,7 +661,7 @@ int main(void)
     RUN(test_no_library_disables_most);
     RUN(test_most_nrc_is_minus2);
     RUN(test_most_slot_echo);
-    RUN(test_most_timeout_is_minus3_and_kept);
+    RUN(test_most_contention_cools_down_and_recovers);
     RUN(test_most_closed_is_minus1_lost);
     RUN(test_egs_on_most_is_minus3);
     RUN(test_most_wait_floor);

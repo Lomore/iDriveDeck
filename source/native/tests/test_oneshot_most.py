@@ -122,6 +122,17 @@ class ControlsMostTest(unittest.TestCase):
         self.assertIn("transport: MOST", r.stderr)
         self.assertEqual(r.stdout.strip(), "Current map: 3")
 
+    def test_bootmod3_s55_recovers_after_one_signature_timeout(self):
+        started = time.monotonic()
+        r = self.disconnected(
+            "bootmod3", ["--current-map", "0"], "bm3-s55-signature-timeout-once"
+        )
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stdout.strip(), "Current map: 3")
+        self.assertIn("MOST request timed out; cooling down 1250 ms", r.stderr)
+        self.assertIn("retrying S55 identification after shared MOST cooldown", r.stderr)
+        self.assertGreater(time.monotonic() - started, 3.1)
+
     def test_bootmod3_s55_burble_status_uses_read_only_most_path(self):
         r = self.disconnected("bootmod3", ["--burble-status", "0"], "bm3-s55")
         self.assertEqual(r.returncode, 0)

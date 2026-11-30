@@ -5,6 +5,9 @@
 - Adds automatic Bootmod3 CustomROM detection for the vehicle-tested S55 MEVD17.2.G software profile.
 - Adds S55 current-map detection, map switching and burble presets over the vehicle-validated MOST diagnostic route while preserving HSFZ support.
 - Splits S55 MOST burble timing writes into tunnel-safe chunks, saves the previous values first, verifies every change by readback and attempts a verified restore after a failed sequence.
+- Adds a measured 1.25-second shared-MOST recovery window after a timeout or route refusal, preventing one P3 collision from cascading across subsequent gauge requests.
+- Tries the exact S55 MOST identification sequence before legacy marker scans and makes one bounded retry after a transient signature failure.
+- Reports temporary communication failures separately from genuinely unsupported or invalid CustomROM signatures.
 - Unknown S55 software and invalid CustomROM signatures continue to fail closed.
 
 ## v0.7.20

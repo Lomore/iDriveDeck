@@ -54,6 +54,7 @@ int most_fake_bind(void)
         strcmp(mode, "codes-512") && strcmp(mode, "codes-513") &&
         strcmp(mode, "bm3-unknown") && strcmp(mode, "bm3-s55") &&
         strcmp(mode, "bm3-s55-invalid") && strcmp(mode, "bm3-s55-write-refuse") &&
+        strcmp(mode, "bm3-s55-signature-timeout-once") &&
         strcmp(mode, "gauge-mismatch")) return -1;
     fake_dme_start(FAKE_UP);
     if (delay && atoi(delay) > 0 && atoi(delay) <= 2000) fake_dme_hold_ms(atoi(delay));
@@ -129,6 +130,8 @@ int most_fake_bind(void)
         fake_dme_raw("3D14D00160990101", write_ok, sizeof write_ok);
         if (!strcmp(mode, "bm3-s55-write-refuse"))
             fake_dme_refuse("3D14D001611F", 0x22, 1);
+        if (!strcmp(mode, "bm3-s55-signature-timeout-once"))
+            fake_dme_silent_window(2,1);
     }
     fake_dme_raw("1902AF", codes, sizeof codes);
     fake_dme_raw("14FFFFFF", cleared, sizeof cleared);

@@ -29,7 +29,7 @@ static struct {
     int n_refuse;
     struct { char prefix[HEX_MAX]; uint8_t reply[REPLY_MAX]; size_t n; } raw[MAX_RAW];
     int n_raw;
-    int silent_from, silent_n, tunnel_refused, drop_at, pending, hold_ms;
+    int silent_from, silent_n, route_from, route_n, tunnel_refused, drop_at, pending, hold_ms;
     uint8_t slot[REQ_MAX];
     size_t slot_n;
     int slot_seq, slot_full, seq, overlaps;
@@ -196,16 +196,18 @@ static void answer(const uint8_t *rq, size_t n, int seq)
     uint8_t out[REPLY_MAX];
     size_t on = 0;
     char hex[HEX_MAX];
-    int drop, silent, refused, pend, hold, i;
+    int drop, silent, refused, route, pend, hold, i;
     to_hex(hex, rq, n);
     pthread_mutex_lock(&g_mu);
     drop = g.drop_at && seq >= g.drop_at;
     if (drop) g.drop_at = 0;
     silent = g.silent_from > 0 && seq >= g.silent_from && (g.silent_n < 0 || seq < g.silent_from + g.silent_n);
     refused = g.tunnel_refused;
+    route = g.route_from > 0 && seq >= g.route_from &&
+            (g.route_n < 0 || seq < g.route_from + g.route_n);
     pend = g.pending;
     hold = g.hold_ms;
-    if (!drop && !silent && !refused) {
+    if (!drop && !silent && !refused && !route) {
         for (i = 0; i < g.n_refuse && !on; i++)
             if (g.refuse[i].left != 0 && starts_with(hex, g.refuse[i].prefix)) {
                 if (g.refuse[i].left > 0) g.refuse[i].left--;
@@ -222,7 +224,7 @@ static void answer(const uint8_t *rq, size_t n, int seq)
     pthread_mutex_unlock(&g_mu);
     if (drop) {
         fake_dsi_disconnect();
-    } else if (refused) {
+    } else if (refused || route) {
         static const uint8_t outer[] = { 0xF0, 0x63, 0x7F, 0x31, 0x31 };
         fake_dme_deliver_payload(0x050, outer, sizeof outer);
     } else if (on) {
@@ -347,6 +349,14 @@ void fake_dme_silent_window(int from_request, int n_requests)
     pthread_mutex_lock(&g_mu);
     g.silent_from = from_request;
     g.silent_n = n_requests;
+    pthread_mutex_unlock(&g_mu);
+}
+
+void fake_dme_route_refuse_window(int from_request, int n_requests)
+{
+    pthread_mutex_lock(&g_mu);
+    g.route_from = from_request;
+    g.route_n = n_requests;
     pthread_mutex_unlock(&g_mu);
 }
 

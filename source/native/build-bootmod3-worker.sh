@@ -21,3 +21,24 @@ qcc -V4.4.2,gcc_ntoarmv7le -Wc,-std=c99 -include stddef.h \
     src/workers/most_contention_logger.c \
     src/common/gauge_core.c src/common/diag_link.c src/common/most/*.c \
     -Lout -lm -lsocket -o out/most-contention-logger-qnx
+
+qcc -V4.4.2,gcc_ntoarmv7le -Wc,-std=c99 -include stddef.h \
+    -mno-unaligned-access -Wall -Wextra -Werror \
+    -Isrc/common -Isrc/ipc -Isrc/workers -O2 \
+    src/workers/boost_deck_worker.c src/workers/boost_tone.c \
+    src/common/gauge_core.c src/common/diag_link.c src/common/most/*.c \
+    -Lout -lm -lsocket -o out/boostdeck-collector-qnx
+
+qcc -V4.4.2,gcc_ntoarmv7le -Wc,-std=c99 -include stddef.h \
+    -mno-unaligned-access -Wall -Wextra -Werror \
+    -Isrc/common -Isrc/ipc -Isrc/workers -O2 \
+    src/workers/shift_deck_worker.c \
+    src/common/gauge_core.c src/common/diag_link.c src/common/most/*.c \
+    -Lout -lm -lsocket -o out/shift-deck-qnx
+
+qcc -V4.4.2,gcc_ntoarmv7le -Wc,-std=c99 -include stddef.h \
+    -mno-unaligned-access -Wall -Wextra -Werror \
+    -Isrc/common -Isrc/ipc -Isrc/workers -O2 \
+    src/workers/warm_deck_worker.c \
+    src/common/gauge_core.c src/common/diag_link.c src/common/most/*.c \
+    -Lout -lm -lsocket -o out/warmdeck-collector-qnx

@@ -275,7 +275,34 @@ static int bm3_profile(control_link link, int allow_s55_most, int *s55_profile) 
     static const unsigned char defined[]={0x6c,2,0xf3,1}, read[]={0x22,0xf3,1}, prefix[]={0x62,0xf3,1};
     static const unsigned char direct_ack[]={0x63};
     unsigned char reply[512];
+    int s55_checked=0;
     if (s55_profile) *s55_profile=0;
+    if (diag_link_on_most(link) && allow_s55_most) {
+        struct s55_profile_status status;
+        int s55=bm3_s55_profile(link,1,&status);
+        const int s55_candidate=status.candidate;
+        if (s55>=0) {
+            if (s55_profile) *s55_profile=1;
+            return s55;
+        }
+        if (s55_candidate &&
+            (s55==S55_TRANSPORT_FAILURE || s55==S55_REQUEST_REFUSED)) {
+            fputs("[BM3] retrying S55 identification after shared MOST cooldown\n",stderr);
+            s55=bm3_s55_profile(link,1,&status);
+            if (s55>=0) {
+                if (s55_profile) *s55_profile=1;
+                return s55;
+            }
+        }
+        if (s55_candidate) {
+            report_s55_failure(&status);
+            return -1;
+        }
+        /* A conclusive software mismatch belongs to another platform. A
+         * transport failure before that point gets one retry after the legacy
+         * B58/S58 scan, preserving their established detection priority. */
+        s55_checked=s55==S55_NOT_CANDIDATE;
+    }
     for (unsigned i=0;i<sizeof addresses/sizeof addresses[0] && diag_running;++i) {
         unsigned char define[]={0x2c,2,0xf3,1,0x24,0,0,0,0,0,BM3_MARKER_SIZE};
         unsigned char direct[]={0x23,0x14,0,0,0,0,BM3_MARKER_SIZE};
@@ -315,7 +342,7 @@ static int bm3_profile(control_link link, int allow_s55_most, int *s55_profile) 
             if (matched>=0) return matched;
         }
     }
-    if (diag_running) {
+    if (diag_running && !s55_checked) {
         struct s55_profile_status status;
         const int s55 = bm3_s55_profile(link, allow_s55_most,&status);
         if (s55 >= 0) {

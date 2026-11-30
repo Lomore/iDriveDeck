@@ -160,7 +160,7 @@ int diag_hsfz_exchange(int fd, unsigned ecu, const unsigned char *uds, unsigned 
  * shutdown. */
 enum { LOOP_FAILS_TO_MOST = 5, MOST_OPEN_MS = 2000, MOST_RETRY_MS = 30000, MOST_GAUGE_RETRY_MS = 250, MOST_WAIT_MIN_MS = 2000,
        LOOP_WATCHDOG_S = 60, STOP_WATCHDOG_S = 15, LOOP_LEASE_WAIT_MS = 300, ONESHOT_LEASE_WAIT_MS = 3000,
-       LEASE_POLL_MS = 20, MOST_YIELD_MS = 100 };
+       LEASE_POLL_MS = 20, MOST_YIELD_MS = 100, MOST_CONTENTION_COOLDOWN_MS = 1250 };
 static volatile sig_atomic_t most_armed;
 
 static void stop(int sig) {
@@ -191,6 +191,11 @@ void diag_link_init(struct diag_link *l, const struct diag_link_cfg *cfg) {
 static void pause_until(uint64_t until) {
     uint64_t now;
     while (diag_running && (now = bd_mono_ms()) < until) poll(0, 0, (int)(until - now));
+}
+
+static void most_cooldown(struct diag_link *l) {
+    const uint64_t until=bd_mono_ms()+MOST_CONTENTION_COOLDOWN_MS;
+    if (until>l->most_yield_until) l->most_yield_until=until;
 }
 
 /* The lease, retrying while another worker holds it. errno is the last try's. */
@@ -290,8 +295,12 @@ static int most_request_link(struct diag_link *l, unsigned ecu, const unsigned c
     int lock = -1;
     if (l->lost) return -1;
     if (!diag_running || ecu != MOST_ECU_DME || n == 0 || n > 16) return -3;
+    /* Vehicle logs show the tunnel route refusing every immediate follow-up for
+     * roughly 1.2 seconds after a P3-induced timeout. Let that shared route
+     * recover instead of turning one collision into a burst of failed reads. */
+    pause_until(l->most_yield_until);
+    if (!diag_running) return -3;
     if (l->cfg.kind == DIAG_LOOP) {
-        pause_until(l->most_yield_until);   /* a yield does not count against the 300 ms */
         if ((lock = take_lease(LOOP_LEASE_WAIT_MS)) < 0) return -3;
     }
     rc = most_request_wait(MOST_ECU_DME, uds, n, reply, cap, &len,
@@ -303,6 +312,13 @@ static int most_request_link(struct diag_link *l, unsigned ecu, const unsigned c
         close(lock);
     }
     if (rc == MOST_CLOSED) { l->lost = 1; return -1; }
+    if (rc == MOST_TIMEOUT || rc == MOST_NOROUTE) {
+        most_cooldown(l);
+        fprintf(stderr,"MOST %s; cooling down %u ms\n",
+                rc == MOST_TIMEOUT ? "request timed out" : "route refused",
+                (unsigned)MOST_CONTENTION_COOLDOWN_MS);
+        return -3;
+    }
     if (rc != MOST_REPLY) return -3;
     if (len >= 3 && reply[0] == 0x7f) { *negative = reply[2]; return -2; }
     if (len < pn || memcmp(reply, prefix, pn)) return -3;
