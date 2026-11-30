@@ -40,6 +40,8 @@ int most_fake_bind(void)
         {0x580f,1,{0x82,0}}, {0x56d7,2,{0x11,0x69}}, {0x586f,2,{0x09,0xc1}}, {0x4300,2,{0x0b,0xf8}}
     };
     static const uint8_t rpm[] = {0x41,0x0C,0x1A,0xF8}, kph[] = {0x41,0x0D,0x3C}, cleared[] = {0x54};
+    static const uint8_t dct_did[] = {0x62,0xDA,0x12,0x00,0x58};
+    static const uint8_t dct_legacy[] = {0x61,0x0A,0x5F};
     static const uint8_t unmatched[] = {0x62,0x00,0x00};
     static const uint8_t codes[] = {0x59,0x02,0xFF,0x12,0x34,0x56,0x2F,0x0A,0xBC,0xDE,0x08};
     const char *mode = getenv("ID6_FAKE_MOST"), *delay = getenv("ID6_FAKE_MOST_DELAY_MS");
@@ -70,6 +72,13 @@ int most_fake_bind(void)
     }
     fake_dme_raw("010C", rpm, sizeof rpm);
     fake_dme_raw("010D", kph, sizeof kph);
+    {
+        uint8_t dct_status[41]={0x62,0xDE,0x31};
+        dct_status[23]=0x00; dct_status[24]=0x49;
+        fake_dme_raw("22DE31",dct_status,sizeof dct_status);
+    }
+    fake_dme_raw("22DA12",dct_did,sizeof dct_did);
+    fake_dme_raw("210A",dct_legacy,sizeof dct_legacy);
     for (i = 0; i < 4; ++i) {   /* 2F 01 <slot> echoes the slot */
         char hex[7];
         uint8_t echo[3] = {0x6F, 0x01, 0};

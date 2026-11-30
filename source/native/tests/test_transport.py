@@ -306,7 +306,7 @@ class TransportTest(unittest.TestCase):
             return s.getsockname()[1]
 
     def assert_most_values(self, p):
-        self.assertEqual(int(p[3]), 239)  # every gauge but the EGS transmission temperature
+        self.assertEqual(int(p[3]), 255)  # all gauges, including the allow-listed EGS temperature read
         self.assertAlmostEqual(float(p[7]), 4174*16/65535*14.7, places=5)
         self.assertAlmostEqual(float(p[9]), 7.8)
         self.assertAlmostEqual(float(p[11]), 49.5)
@@ -336,16 +336,15 @@ class TransportTest(unittest.TestCase):
         packets, rc, err = self.run_most(["--trace"], cycles=3)
         self.assertEqual(rc, 0, err)
         self.assert_most_values(packets[-1])
-        self.assertNotIn("did=DA12", err)
+        self.assertIn("ecu=18 did=DA12 payload=0058", err)
         self.assertIn("ecu=12 did=4205 payload=31E5", err)
 
-    def test_boostdeck_skips_egs_on_most(self):
+    def test_boostdeck_reads_allowlisted_egs_temperature_on_most(self):
         packets, rc, err = self.run_most(["--transport", "most", "--trace"], cycles=4)
         self.assertEqual(rc, 0, err)
-        self.assertNotIn("did=DA12", err)
-        self.assertNotIn("ecu=18", err)
-        self.assertTrue(all(int(p[3]) & (1 << 4) == 0 for p in packets))  # transmission temperature invalid
-        self.assertEqual(int(packets[-1][3]), 239)
+        self.assertIn("ecu=18 did=DA12 payload=0058", err)
+        self.assertTrue(int(packets[-1][3]) & (1 << 4))
+        self.assertEqual(int(packets[-1][3]), 255)
 
     def test_unmatched_most_read_does_not_end_the_gauge_scan(self):
         packets, rc, err = self.run_most(["--transport", "most", "--trace"],
@@ -394,7 +393,7 @@ class TransportTest(unittest.TestCase):
                     except socket.timeout:
                         break
                     masks.append(mask)
-                    if mask == 239 and not held:
+                    if mask == 255 and not held:
                         held = True
                         lock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                         lock.bind(("127.0.0.1", 42861))
@@ -404,7 +403,7 @@ class TransportTest(unittest.TestCase):
                     proc.kill()
                 proc.wait()
         self.assertTrue(held, masks)
-        shown = masks[masks.index(239):]
+        shown = masks[masks.index(255):]
         # Boost needs a fresh ambient read too, so only the other MOST gauges are checked.
         self.assertTrue(all(m & 238 == 238 for m in shown), shown)
 
@@ -421,7 +420,7 @@ class TransportTest(unittest.TestCase):
             try:
                 deadline = time.monotonic() + 3
                 while time.monotonic() < deadline:
-                    if int(udp.recv(512).decode().split()[3]) == 239:
+                    if int(udp.recv(512).decode().split()[3]) == 255:
                         break
                 else:
                     self.fail("no MOST values")

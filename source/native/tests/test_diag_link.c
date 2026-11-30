@@ -321,19 +321,37 @@ static void test_most_closed_is_minus1_lost(void)
     finish(&l);
 }
 
-static void test_egs_on_most_is_minus3(void)
+static void test_only_captured_read_only_egs_requests_use_most(void)
 {
-    static const unsigned char rq[] = {0x22,0xda,0x12}, prefix[] = {0x62,0xda,0x12};
+    static const unsigned char status_req[]={0x22,0xde,0x31}, status_prefix[]={0x62,0xde,0x31};
+    static const unsigned char legacy_req[]={0x21,0x0a}, legacy_prefix[]={0x61,0x0a};
+    static const unsigned char did_req[]={0x22,0xda,0x12}, did_prefix[]={0x62,0xda,0x12};
+    static const unsigned char blocked[]={0x22,0xf1,0x90}, blocked_prefix[]={0x62,0xf1,0x90};
     struct diag_link l;
     unsigned char reply[64];
     unsigned negative;
     uint64_t t0;
     start(&l, "up", 0, 6801, DIAG_AUTO, DIAG_LOOP, 0);
     CHECK(diag_link_up(&l) == 1);
+    CHECK(diag_link_request(&l,0x18,status_req,sizeof status_req,status_prefix,sizeof status_prefix,
+                            reply,sizeof reply,500,&negative)>0);
+    CHECK(diag_link_request(&l,0x18,legacy_req,sizeof legacy_req,legacy_prefix,sizeof legacy_prefix,
+                            reply,sizeof reply,500,&negative)>0);
+    CHECK(diag_link_request(&l,0x18,did_req,sizeof did_req,did_prefix,sizeof did_prefix,
+                            reply,sizeof reply,500,&negative)>0);
     t0 = bd_mono_ms();
-    CHECK(diag_link_request(&l, 0x18, rq, 3, prefix, 3, reply, sizeof reply, 500, &negative) == -3);
+    CHECK(diag_link_request(&l,0x18,blocked,sizeof blocked,blocked_prefix,sizeof blocked_prefix,
+                            reply,sizeof reply,500,&negative)==-3);
     CHECK(bd_mono_ms() - t0 < 100);
-    CHECK(fake_dme_count("22DA12") == 0);
+    CHECK(fake_dme_count("22DE31")==1 && fake_dme_count("210A")==1 && fake_dme_count("22DA12")==1);
+    CHECK(fake_dme_count("22F190")==0);
+    {
+        static const unsigned char write_req[]={0x2e,0xda,0x12,0x00,0x58};
+        static const unsigned char write_prefix[]={0x6e,0xda,0x12};
+        CHECK(diag_link_request(&l,0x18,write_req,sizeof write_req,write_prefix,sizeof write_prefix,
+                                reply,sizeof reply,500,&negative)==-3);
+        CHECK(fake_dme_count("2EDA12")==0);
+    }
     CHECK(!diag_link_lost(&l));
     finish(&l);
 }
@@ -663,7 +681,7 @@ int main(void)
     RUN(test_most_slot_echo);
     RUN(test_most_contention_cools_down_and_recovers);
     RUN(test_most_closed_is_minus1_lost);
-    RUN(test_egs_on_most_is_minus3);
+    RUN(test_only_captured_read_only_egs_requests_use_most);
     RUN(test_most_wait_floor);
     RUN(test_failed_open_retries_after_30s);
     RUN(test_oneshot_failed_open_is_final);

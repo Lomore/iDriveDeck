@@ -245,15 +245,13 @@ int main(int argc, char **argv) {
             int up, stopped = 0; /* the DID scan ended early on a failed read */
             diag_link_tick(&link);
             up = diag_link_up(&link);
-            if (diag_link_on_most(&link)) f.valid &= ~(1u << BD_TRANS); /* no EGS reads on MOST */
             for (i=0; up && i < sizeof dids / sizeof dids[0] && diag_running; ++i) {
                 double v = 0;
                 int rc;
                 unsigned kept;
-                int on_most = diag_link_on_most(&link);
                 if (diesel && dids[i] != 0xda12) continue;
                 if (!(selected & (1u << (i ? i-1 : BD_BOOST)))) continue;
-                if ((no_trans || on_most) && dids[i] == 0xda12) continue;
+                if (no_trans && dids[i] == 0xda12) continue;
                 if (start < failed_until[i]) continue;
                 if (!full_scan && periods[i] && start < due[i]) continue;
                 if (full_scan) due[i]=start+first_delay[i];

@@ -56,10 +56,6 @@ int main(int argc, char **argv) {
             for (unsigned reads=0;reads<WARM_COUNT && diag_running;++reads) {
                 const unsigned signal=next;
                 next=(next+1)%WARM_COUNT;
-                if (signal==WARM_TRANS && diag_link_on_most(&link)) {
-                    frame.sample[signal]=0;
-                    continue;
-                }
                 const uint64_t started=bd_mono_ms();
                 const int status=signal==WARM_TRANS && dct ?
                     read_dct_temperature(&link,&frame.celsius[signal]) :

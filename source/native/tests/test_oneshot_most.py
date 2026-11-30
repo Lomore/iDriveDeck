@@ -213,6 +213,36 @@ class ControlsMostTest(unittest.TestCase):
             log.unlink(missing_ok=True)
             status.unlink(missing_ok=True)
 
+    def test_warmdeck_reads_selected_dct_source_over_most(self):
+        with telemetry_socket() as listener:
+            listener.settimeout(3)
+            r = run(
+                "warmdeck-collector",
+                ["--cycles", "1", "--dct-temp", "--udp-port", str(listener.getsockname()[1])],
+                "up",
+            )
+            self.assertEqual(r.returncode, 0)
+            self.assertIn("transport: MOST", r.stderr)
+            _, _, sampled, _, _, celsius = struct.unpack("=QQQddd", listener.recv(64))
+            self.assertGreater(sampled, 0)
+            self.assertEqual(celsius, 73.0)
+
+    def test_boostdeck_publishes_selected_dct_source_over_most(self):
+        with telemetry_socket() as listener:
+            listener.settimeout(3)
+            r = run(
+                "boost-deck",
+                ["--dct-temp", "--signals", str(1 << 4), "--cycles", "1",
+                 "--udp-port", str(listener.getsockname()[1])],
+                "up",
+            )
+            self.assertEqual(r.returncode, 0)
+            self.assertIn("transport: MOST", r.stderr)
+            packet = listener.recv(768).decode().split()
+            self.assertEqual(packet[0], "NBG7")
+            self.assertTrue(int(packet[3]) & (1 << 4))
+            self.assertEqual(float(packet[13]), 73.0)
+
     def test_integrated_exhaust_fallback(self):
         for mode, label in enumerate(("auto", "open", "closed")):
             with self.subTest(mode=mode):

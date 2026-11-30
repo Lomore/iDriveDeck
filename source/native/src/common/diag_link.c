@@ -285,8 +285,9 @@ int diag_link_up(struct diag_link *l) {
     return 0;
 }
 
-/* Only DME 0x12 has been seen through the tunnel. Loop workers hold the lease for each request and step
- * aside when a waiter showed up; a one-shot worker already holds it for the run. */
+/* DME 0x12 and the narrowly allow-listed read-only EGS temperature requests use the tunnel. Loop workers
+ * hold the lease for each request and step aside when a waiter showed up; a one-shot worker already holds
+ * it for the run. */
 static int most_request_link(struct diag_link *l, unsigned ecu, const unsigned char *uds, unsigned n,
                              const unsigned char *prefix, unsigned pn, unsigned char *reply, unsigned cap,
                              unsigned timeout_ms, unsigned *negative) {
@@ -294,7 +295,14 @@ static int most_request_link(struct diag_link *l, unsigned ecu, const unsigned c
     enum most_rc rc;
     int lock = -1;
     if (l->lost) return -1;
-    if (!diag_running || ecu != MOST_ECU_DME || n == 0 || n > 16) return -3;
+    /* The only non-DME route enabled is the captured, read-only GS7D36SG
+     * temperature family. No session, write, clear or arbitrary EGS request is
+     * allowed through MOST without separate vehicle evidence. */
+    const int dct_read=ecu==0x18 &&
+        ((n==3 && uds[0]==0x22 &&
+          ((uds[1]==0xde && uds[2]==0x31) || (uds[1]==0xda && uds[2]==0x12))) ||
+         (n==2 && uds[0]==0x21 && uds[1]==0x0a));
+    if (!diag_running || (ecu != MOST_ECU_DME && !dct_read) || n == 0 || n > 16) return -3;
     /* Vehicle logs show the tunnel route refusing every immediate follow-up for
      * roughly 1.2 seconds after a P3-induced timeout. Let that shared route
      * recover instead of turning one collision into a burst of failed reads. */
@@ -303,7 +311,7 @@ static int most_request_link(struct diag_link *l, unsigned ecu, const unsigned c
     if (l->cfg.kind == DIAG_LOOP) {
         if ((lock = take_lease(LOOP_LEASE_WAIT_MS)) < 0) return -3;
     }
-    rc = most_request_wait(MOST_ECU_DME, uds, n, reply, cap, &len,
+    rc = most_request_wait((uint8_t)ecu, uds, n, reply, cap, &len,
                            timeout_ms > MOST_WAIT_MIN_MS ? timeout_ms : MOST_WAIT_MIN_MS);
     if (lock >= 0) {
         char waiting;

@@ -498,6 +498,30 @@ static void test_raw_obd_reply(void)
     alarm(0);
 }
 
+static void test_egs_target_is_encoded_in_tunnel(void)
+{
+    static const uint8_t rq[]={0x22,0xde,0x31}, reply[]={0x62,0xde,0x31,0x01};
+    uint8_t resp[64];
+    size_t rlen=0;
+    int i;
+    alarm(10);
+    fake_dsi_reset();
+    fake_dme_start(FAKE_UP);
+    fake_dme_raw("22DE31",reply,sizeof reply);
+    CHECK(most_open(2000)==MOST_UP);
+    CHECK(most_request_wait(0x18,rq,sizeof rq,resp,sizeof resp,&rlen,500)==MOST_REPLY);
+    CHECK(rlen==sizeof reply && !memcmp(resp,reply,sizeof reply));
+    i=req_index(0x02);
+    CHECK(i>=0 && fake_req[i].n>0);
+    if (i>=0 && fake_req[i].n>0) {
+        const fake_write_t *w=&fake_req[i].w[fake_req[i].n-1];
+        CHECK(w->size==12 && w->bytes[6]==0x18 && !memcmp(w->bytes+9,rq,sizeof rq));
+    }
+    CHECK(most_close()==0);
+    fake_dme_stop();
+    alarm(0);
+}
+
 static void test_raw_negative(void)
 {
     static const uint8_t rq[] = { 0x2F, 0x01, 0x03 }, reply[] = { 0x7F, 0x2F, 0x31 };
@@ -623,6 +647,7 @@ int main(void)
     test_request_wait_honours_timeout();
     test_request_wait_cap_512();
     test_raw_obd_reply();
+    test_egs_target_is_encoded_in_tunnel();
     test_raw_negative();
     test_most_request_unchanged();
     test_pid_and_subfunction_echo();

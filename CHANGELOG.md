@@ -8,6 +8,7 @@
 - Adds a measured 1.25-second shared-MOST recovery window after a timeout or route refusal, preventing one P3 collision from cascading across subsequent gauge requests.
 - Tries the exact S55 MOST identification sequence before legacy marker scans and makes one bounded retry after a transient signature failure.
 - Reports temporary communication failures separately from genuinely unsupported or invalid CustomROM signatures.
+- Allows only the existing read-only GS7D36SG transmission-temperature requests through MOST, so BoostDeck and WarmDeck can read DCT temperature without HSFZ; arbitrary EGS reads and all EGS writes remain blocked.
 - Unknown S55 software and invalid CustomROM signatures continue to fail closed.
 
 ## v0.7.20
