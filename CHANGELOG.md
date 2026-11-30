@@ -1,5 +1,12 @@
 # Change notes
 
+## v0.7.20.1
+
+- Adds automatic Bootmod3 CustomROM detection for the vehicle-tested S55 MEVD17.2.G software profile.
+- Adds S55 current-map detection, map switching and burble presets over the vehicle-validated MOST diagnostic route while preserving HSFZ support.
+- Splits S55 MOST burble timing writes into tunnel-safe chunks, saves the previous values first, verifies every change by readback and attempts a verified restore after a failed sequence.
+- Unknown S55 software and invalid CustomROM signatures continue to fail closed.
+
 ## v0.7.20
 
 - BEAMer and Road Jet use a speed cutoff of 8 km/h (about 5 mph). Either app pauses or stops if speed exceeds the cutoff or the reading is lost.

@@ -84,10 +84,92 @@ class ControlsMostTest(unittest.TestCase):
         r = self.disconnected("bootmod3", ["--map", "2"], "bm3-unknown")
         self.assertEqual(r.stdout.strip(), "This Bootmod3 CustomROM is outside the supported profile list.")
 
-    def test_bootmod3_burbles_requires_hsfz(self):
+    def test_bootmod3_non_s55_burbles_still_require_hsfz(self):
         r = self.disconnected("bootmod3", ["--burbles", "2"])
         self.assertEqual(r.stdout.strip(), "Burble presets require the HSFZ gateway.")
-        self.assertNotIn("FAKE-MOST bind", r.stderr)
+        self.assertIn("transport: MOST", r.stderr)
+
+    def test_bootmod3_s55_read_only_most_probe(self):
+        r = run("bootmod3", ["--probe-s55-most"], "bm3-s55")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("transport: MOST", r.stderr)
+        self.assertEqual(
+            r.stdout.strip(),
+            "S55 CustomROM signature verified over MOST (read-only probe). No controls were sent.",
+        )
+
+    def test_bootmod3_s55_most_probe_fails_closed(self):
+        r = run("bootmod3", ["--probe-s55-most"], "bm3-s55-invalid")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("transport: MOST", r.stderr)
+        self.assertEqual(
+            r.stdout.strip(),
+            "S55 CustomROM signature was not verified over MOST. No controls were sent.",
+        )
+
+    def test_bootmod3_s55_current_map_read_only_most_probe(self):
+        r = run("bootmod3", ["--probe-s55-most-current-map"], "bm3-s55")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("transport: MOST", r.stderr)
+        self.assertEqual(
+            r.stdout.strip(),
+            "S55 MOST current map: 3 (read-only probe). No controls were sent.",
+        )
+
+    def test_bootmod3_s55_current_map_uses_most_in_production_path(self):
+        r = self.disconnected("bootmod3", ["--current-map", "0"], "bm3-s55")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("transport: MOST", r.stderr)
+        self.assertEqual(r.stdout.strip(), "Current map: 3")
+
+    def test_bootmod3_s55_burble_status_uses_read_only_most_path(self):
+        r = self.disconnected("bootmod3", ["--burble-status", "0"], "bm3-s55")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("transport: MOST", r.stderr)
+        self.assertEqual(
+            r.stdout.strip(),
+            "Burble status: enabled; timing raw: " + "F0" * 24,
+        )
+
+    def test_bootmod3_s55_most_map_write_is_read_back(self):
+        r = self.disconnected("bootmod3", ["--map", "3"], "bm3-s55")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("transport: MOST", r.stderr)
+        self.assertEqual(r.stdout.strip(), "Map 3 verified by DME readback.")
+
+    def test_bootmod3_s55_most_burbles_use_bounded_verified_writes(self):
+        r = self.disconnected("bootmod3", ["--burbles", "2"], "bm3-s55")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("transport: MOST", r.stderr)
+        self.assertEqual(r.stdout.strip(), "Burble preset 8 verified by DME readback.")
+
+    def test_bootmod3_s55_most_burble_failure_restores_saved_values(self):
+        r = self.disconnected("bootmod3", ["--burbles", "2"], "bm3-s55-write-refuse")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("transport: MOST", r.stderr)
+        self.assertEqual(r.stdout.strip(), "Burble request failed; previous DME values restored.")
+
+    def test_bootmod3_s55_invalid_signature_blocks_production_controls(self):
+        for args in (["--map", "3"], ["--burbles", "2"]):
+            with self.subTest(args=args):
+                r = self.disconnected("bootmod3", args, "bm3-s55-invalid")
+                self.assertEqual(r.returncode, 0)
+                self.assertIn("transport: MOST", r.stderr)
+                self.assertEqual(
+                    r.stdout.strip(),
+                    "This Bootmod3 CustomROM is outside the supported profile list.",
+                )
+
+    def test_bootmod3_s55_read_only_most_survey(self):
+        r = run("bootmod3", ["--probe-s55-most-survey"], "bm3-s55")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("transport: MOST", r.stderr)
+        self.assertIn("S55 MOST current map: 3", r.stdout)
+        self.assertIn("S55 burble enable raw: 01", r.stdout)
+        self.assertIn("S55 burble timing raw: " + "F0" * 24, r.stdout)
+        self.assertEqual(r.stdout.count("AFR sample "), 8)
+        self.assertIn("Engine fault response: 11 bytes, status mask FF", r.stdout)
+        self.assertTrue(r.stdout.rstrip().endswith("Survey complete. No control writes were sent."))
 
     def test_integrated_exhaust_fallback(self):
         for mode, label in enumerate(("auto", "open", "closed")):

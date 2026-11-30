@@ -156,9 +156,9 @@ static void copy_marker_address(volatile unsigned char *field, const unsigned ch
  *
  * Existing B58/S58 detection takes priority and remains unchanged.
  */
-static int bm3_s55_profile(control_link link) {
-    /* S55 identification was verified over HSFZ, not MOST. */
-    if (diag_link_on_most(link)) return -1;
+static int bm3_s55_profile(control_link link, int allow_most) {
+    /* Callers must explicitly opt into the vehicle-validated S55 MOST profile. */
+    if (diag_link_on_most(link) && !allow_most) return -1;
     static const unsigned char software_req[] = {0x22, 0xf1, 0x01};
     static const unsigned char software_ack[] = {0x62, 0xf1, 0x01};
     static const unsigned char supported_swfl[] = {
@@ -219,7 +219,7 @@ static int bm3_s55_profile(control_link link) {
 }
 
 /* These locations are shared with EntryNav Bootmod3 Suite for automatic ROM lookup. */
-static int bm3_profile(control_link link) {
+static int bm3_profile(control_link link, int allow_s55_most, int *s55_profile) {
     static const unsigned char addresses[][4]={
         {0x80,0x7f,0xfe,0x50},{0x09,0x77,0xfe,0x4c},
         {0x80,0x1f,0xfd,0xac},{0x80,0x05,0xfe,0x1e},
@@ -228,6 +228,7 @@ static int bm3_profile(control_link link) {
     static const unsigned char defined[]={0x6c,2,0xf3,1}, read[]={0x22,0xf3,1}, prefix[]={0x62,0xf3,1};
     static const unsigned char direct_ack[]={0x63};
     unsigned char reply[512];
+    if (s55_profile) *s55_profile=0;
     for (unsigned i=0;i<sizeof addresses/sizeof addresses[0] && diag_running;++i) {
         unsigned char define[]={0x2c,2,0xf3,1,0x24,0,0,0,0,0,BM3_MARKER_SIZE};
         unsigned char direct[]={0x23,0x14,0,0,0,0,BM3_MARKER_SIZE};
@@ -268,9 +269,11 @@ static int bm3_profile(control_link link) {
         }
     }
     if (diag_running) {
-        const int s55 = bm3_s55_profile(link);
-        if (s55 >= 0)
+        const int s55 = bm3_s55_profile(link, allow_s55_most);
+        if (s55 >= 0) {
+            if (s55_profile) *s55_profile=1;
             return s55;
+        }
     }
 
     puts("This Bootmod3 CustomROM is outside the supported profile list.");
@@ -279,12 +282,26 @@ static int bm3_profile(control_link link) {
 
 static int write_memory(control_link fd, unsigned char sid, const unsigned char *address,
                        const unsigned char *bytes, unsigned size) {
-    unsigned char req[31]={sid,0x14,address[0],address[1],address[2],address[3],(unsigned char)size};
     const unsigned char ack[]={ (unsigned char)(sid+0x40),0x3d };
     unsigned char reply[64];
-    unsigned negative;
-    memcpy(req+7,bytes,size);
-    return exchange(fd,0x12,req,7+size,ack,sid==0x3e?2:1,reply,sizeof reply,1600,&negative)>0;
+    unsigned offset=0;
+    const unsigned chunk_max=diag_link_on_most(fd) ? 9u : 24u;
+    while (offset<size) {
+        unsigned char req[31]={sid,0x14,0,0,0,0,0};
+        unsigned negative;
+        const unsigned chunk=size-offset<chunk_max ? size-offset : chunk_max;
+        uint32_t at=((uint32_t)address[0]<<24)|((uint32_t)address[1]<<16)|
+                    ((uint32_t)address[2]<<8)|address[3];
+        at+=offset;
+        req[2]=(unsigned char)(at>>24); req[3]=(unsigned char)(at>>16);
+        req[4]=(unsigned char)(at>>8); req[5]=(unsigned char)at;
+        req[6]=(unsigned char)chunk;
+        memcpy(req+7,bytes+offset,chunk);
+        if (exchange(fd,0x12,req,7+chunk,ack,sid==0x3e?2:1,
+                     reply,sizeof reply,1600,&negative)<=0) return 0;
+        offset+=chunk;
+    }
+    return size!=0;
 }
 
 static int verify_memory(control_link fd, const unsigned char *address, const unsigned char *bytes, unsigned size) {
@@ -304,6 +321,21 @@ static unsigned current_map(control_link fd, const unsigned char *address, unsig
     *negative=0;
     int n=exchange(fd,0x12,req,sizeof req,ack,sizeof ack,reply,sizeof reply,1600,negative);
     return n==2 && reply[1]<=3 ? (unsigned)reply[1]+1 : 0;
+}
+
+static int read_memory(control_link fd, const unsigned char *address, unsigned size,
+                       unsigned char *bytes, unsigned *negative) {
+    const unsigned char req[]={0x23,0x14,address[0],address[1],address[2],address[3],(unsigned char)size};
+    const unsigned char ack[]={0x63};
+    unsigned char reply[256];
+    const int n=exchange(fd,0x12,req,sizeof req,ack,sizeof ack,reply,sizeof reply,1600,negative);
+    if (!size || size>255 || n!=(int)size+1) return 0;
+    memcpy(bytes,reply+1,size);
+    return 1;
+}
+
+static void print_hex(const unsigned char *bytes, unsigned size) {
+    for (unsigned i=0;i<size;++i) printf("%02X",bytes[i]);
 }
 
 static void control(control_link fd, const char *mode, unsigned value) {
@@ -352,13 +384,32 @@ static void control(control_link fd, const char *mode, unsigned value) {
         }
         return;
     }
-    const int profile=bm3_profile(fd);
+    int s55_profile=0;
+    const int profile=bm3_profile(fd,1,&s55_profile);
     if (profile<0) return;
+    if (diag_link_on_most(fd) && !s55_profile &&
+        (!strcmp(mode,"--burbles") || !strcmp(mode,"--burble-status"))) {
+        puts("Burble presets require the HSFZ gateway.");
+        return;
+    }
     if (!strcmp(mode,"--current-map")) {
         unsigned actual=current_map(fd,profiles[profile].map,&negative);
         if (actual) printf("Current map: %u\n",actual);
         else if (negative) printf("Current map read refused (NRC %02X).\n",negative);
         else puts("Current map unavailable.");
+    } else if (!strcmp(mode,"--burble-status")) {
+        unsigned char enabled, timing[24];
+        unsigned enable_negative=0, timing_negative=0;
+        const int enable_ok=read_memory(fd,profiles[profile].enable,1,&enabled,&enable_negative);
+        const int timing_ok=read_memory(fd,profiles[profile].timing,sizeof timing,timing,&timing_negative);
+        if (enable_ok && timing_ok) {
+            printf("Burble status: %s; timing raw: ",enabled ? "enabled" : "disabled");
+            print_hex(timing,sizeof timing);
+            putchar('\n');
+        } else if (enable_negative || timing_negative) {
+            printf("Burble status read refused (NRC %02X).\n",
+                   enable_negative ? enable_negative : timing_negative);
+        } else puts("Burble status unavailable.");
     } else if (!strcmp(mode,"--map") && value>=1 && value<=4) {
         const unsigned char *address=profiles[profile].map;
         const unsigned char command[]={ (unsigned char)(value-1),1 };
@@ -372,17 +423,35 @@ static void control(control_link fd, const char *mode, unsigned value) {
         const unsigned char *enable=profiles[profile].enable, *timing=profiles[profile].timing;
         const unsigned factor=profiles[profile].factor;
         const unsigned char enabled=value!=0;
-        unsigned char table[24];
+        unsigned char table[24], original_table[24], original_enabled=0;
+        int have_original=0;
         if ((!enable[0] && !enable[1] && !enable[2] && !enable[3]) ||
             (!timing[0] && !timing[1] && !timing[2] && !timing[3]) || !factor || 12*factor>127) {
             puts("Burble preset unavailable for this ROM.");
             return;
         }
         memset(table,(unsigned char)(0u-value*4*factor),sizeof table);
+        if (diag_link_on_most(fd) && s55_profile) {
+            unsigned enable_negative=0, timing_negative=0;
+            have_original=read_memory(fd,enable,1,&original_enabled,&enable_negative) &&
+                          read_memory(fd,timing,sizeof original_table,original_table,&timing_negative);
+            if (!have_original) {
+                puts("Burble request cancelled: current DME values could not be saved.");
+                return;
+            }
+        }
         if ((!value && !write_memory(fd,sid,enable,&enabled,1)) ||
             !write_memory(fd,sid,timing,table,sizeof table) ||
             (value && !write_memory(fd,sid,enable,&enabled,1)) ||
             !verify_memory(fd,timing,table,sizeof table) || !verify_memory(fd,enable,&enabled,1)) {
+            if (have_original &&
+                write_memory(fd,sid,timing,original_table,sizeof original_table) &&
+                write_memory(fd,sid,enable,&original_enabled,1) &&
+                verify_memory(fd,timing,original_table,sizeof original_table) &&
+                verify_memory(fd,enable,&original_enabled,1)) {
+                puts("Burble request failed; previous DME values restored.");
+                return;
+            }
             puts("Burble request incomplete or unconfirmed.");
             return;
         }
@@ -391,8 +460,110 @@ static void control(control_link fd, const char *mode, unsigned value) {
     }
 }
 
+static int probe_s55_most(int probe_mode) {
+    struct diag_link link;
+    struct diag_link_cfg cfg;
+    int profile = -1;
+    int success = 0;
+
+    diag_link_signals();
+    memset(&cfg, 0, sizeof cfg);
+    cfg.transport = DIAG_MOST;
+    cfg.kind = DIAG_ONESHOT;
+    cfg.dsi_name = "bootmod3-s55-probe";
+    diag_link_init(&link, &cfg);
+
+    if (!diag_link_reserve_oneshot(&link)) {
+        puts("Diagnostics busy. Try again.");
+    } else if (!diag_link_up(&link)) {
+        puts("MOST diagnostic tunnel unavailable.");
+    } else {
+        profile = bm3_s55_profile(&link, 1);
+        if (profile < 0) {
+            puts("S55 CustomROM signature was not verified over MOST. No controls were sent.");
+        } else if (probe_mode == 0) {
+            puts("S55 CustomROM signature verified over MOST (read-only probe). No controls were sent.");
+            success = 1;
+        } else if (probe_mode == 1) {
+            unsigned negative = 0;
+            const unsigned actual = current_map(&link, profiles[profile].map, &negative);
+            if (actual) {
+                printf("S55 MOST current map: %u (read-only probe). No controls were sent.\n", actual);
+                success = 1;
+            } else if (negative) {
+                printf("S55 current-map read refused over MOST (NRC %02X). No controls were sent.\n",
+                       negative);
+            } else {
+                puts("S55 current map was unavailable over MOST. No controls were sent.");
+            }
+        } else {
+            unsigned negative = 0;
+            unsigned char enable[1], timing[24], reply[512];
+            const unsigned actual = current_map(&link, profiles[profile].map, &negative);
+            int map_ok = actual != 0;
+            int enable_ok, timing_ok;
+
+            if (map_ok) printf("S55 MOST current map: %u\n",actual);
+            else if (negative) printf("S55 current-map read refused over MOST (NRC %02X).\n",negative);
+            else puts("S55 current map unavailable over MOST.");
+
+            negative = 0;
+            enable_ok = read_memory(&link,profiles[profile].enable,sizeof enable,enable,&negative);
+            if (enable_ok) { fputs("S55 burble enable raw: ",stdout); print_hex(enable,sizeof enable); putchar('\n'); }
+            else if (negative) printf("S55 burble enable read refused (NRC %02X).\n",negative);
+            else puts("S55 burble enable read unavailable.");
+
+            negative = 0;
+            timing_ok = read_memory(&link,profiles[profile].timing,sizeof timing,timing,&negative);
+            if (timing_ok) { fputs("S55 burble timing raw: ",stdout); print_hex(timing,sizeof timing); putchar('\n'); }
+            else if (negative) printf("S55 burble timing read refused (NRC %02X).\n",negative);
+            else puts("S55 burble timing read unavailable.");
+
+            for (unsigned sample=1;sample<=8 && diag_running;++sample) {
+                static const unsigned char req[]={0x22,0x58,0x89}, ack[]={0x62,0x58,0x89};
+                double lambda;
+                negative=0;
+                const int n=exchange(&link,0x12,req,sizeof req,ack,sizeof ack,
+                                     reply,sizeof reply,1600,&negative);
+                printf("AFR sample %u: ",sample);
+                if (n>=3) {
+                    print_hex(reply+3,(unsigned)n-3);
+                    if (bd_decode_did(0x5889,reply+3,(size_t)n-3,&lambda))
+                        printf(" lambda=%.4f gasoline_AFR=%.2f",lambda,lambda*14.7);
+                    else fputs(" outside-current-decoder-range",stdout);
+                    putchar('\n');
+                } else if (n==-2) printf("refused NRC %02X\n",negative);
+                else puts("unavailable");
+                poll(0,0,200);
+            }
+
+            {
+                static const unsigned char req[]={0x19,0x02,0xAF}, ack[]={0x59,0x02};
+                negative=0;
+                const int n=exchange(&link,0x12,req,sizeof req,ack,sizeof ack,
+                                     reply,sizeof reply,1800,&negative);
+                if (n>=3) printf("Engine fault response: %d bytes, status mask %02X\n",n,reply[2]);
+                else if (n==-2) printf("Engine fault read refused (NRC %02X).\n",negative);
+                else puts("Engine fault read unavailable.");
+            }
+
+            puts("Survey complete. No control writes were sent.");
+            success = map_ok && enable_ok && timing_ok;
+        }
+    }
+
+    diag_link_close(&link);
+    return success ? 0 : 1;
+}
+
 int main(int argc,char **argv) {
     unsigned value, port=6801;
+    if (argc == 2 && !strcmp(argv[1], "--probe-s55-most"))
+        return probe_s55_most(0);
+    if (argc == 2 && !strcmp(argv[1], "--probe-s55-most-current-map"))
+        return probe_s55_most(1);
+    if (argc == 2 && !strcmp(argv[1], "--probe-s55-most-survey"))
+        return probe_s55_most(2);
     if (argc == 2 && !strcmp(argv[1], "--identify-recorded")) {
         if (bm3_identify_recorded_reply(stdin)) {
             puts("S55 CustomROM signature detected. "
@@ -410,18 +581,18 @@ int main(int argc,char **argv) {
         if (!strcmp(argv[i],"--port")) port=number(argv[i+1],1,65535);
         else return 2;
     }
-    if (strcmp(argv[3],"--software-info") && strcmp(argv[3],"--current-map") && strcmp(argv[3],"--map") && strcmp(argv[3],"--flap") && strcmp(argv[3],"--sound") && strcmp(argv[3],"--burbles")) return 2;
+    if (strcmp(argv[3],"--software-info") && strcmp(argv[3],"--current-map") && strcmp(argv[3],"--burble-status") && strcmp(argv[3],"--map") && strcmp(argv[3],"--flap") && strcmp(argv[3],"--sound") && strcmp(argv[3],"--burbles")) return 2;
     value=number(argv[4],0,!strcmp(argv[3],"--map") ? 4 : !strcmp(argv[3],"--flap") ? 2 : !strcmp(argv[3],"--burbles") ? 3 : 1);
     if (!strcmp(argv[3],"--map") && !value) return 2;
     if (!strcmp(argv[3],"--software-info") && value != 0) return 2;
+    if (!strcmp(argv[3],"--burble-status") && value != 0) return 2;
     struct diag_link link;
     struct diag_link_cfg cfg;
-    const int burbles = !strcmp(argv[3], "--burbles");
     diag_link_signals();
     memset(&cfg, 0, sizeof cfg);
     cfg.host = argv[2];
     cfg.port = port;
-    cfg.transport = (burbles || !strcmp(argv[3], "--software-info")) ? DIAG_HSFZ : DIAG_AUTO;
+    cfg.transport = !strcmp(argv[3], "--software-info") ? DIAG_HSFZ : DIAG_AUTO;
     cfg.kind = DIAG_ONESHOT;
     cfg.dsi_name = "bootmod3";
     diag_link_init(&link, &cfg);
@@ -430,7 +601,6 @@ int main(int argc,char **argv) {
         return 0;
     }
     if (diag_link_up(&link)) control(&link, argv[3], value);
-    else if (burbles) puts("Burble presets require the HSFZ gateway.");
     else puts("Diagnostic gateway unavailable.");
     diag_link_close(&link);
     return 0;

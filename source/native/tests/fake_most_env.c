@@ -52,7 +52,9 @@ int most_fake_bind(void)
     if (!strcmp(mode, "no-server")) { fake_dme_start(FAKE_NO_SERVER); return 0; }
     if (strcmp(mode, "up") && strcmp(mode, "drop") && strcmp(mode, "mhd-refuse") &&
         strcmp(mode, "codes-512") && strcmp(mode, "codes-513") &&
-        strcmp(mode, "bm3-unknown") && strcmp(mode, "gauge-mismatch")) return -1;
+        strcmp(mode, "bm3-unknown") && strcmp(mode, "bm3-s55") &&
+        strcmp(mode, "bm3-s55-invalid") && strcmp(mode, "bm3-s55-write-refuse") &&
+        strcmp(mode, "gauge-mismatch")) return -1;
     fake_dme_start(FAKE_UP);
     if (delay && atoi(delay) > 0 && atoi(delay) <= 2000) fake_dme_hold_ms(atoi(delay));
     if (!strcmp(mode, "drop")) fake_dme_drop_link_after(5);
@@ -81,7 +83,9 @@ int most_fake_bind(void)
         static const uint8_t flap_auto[] = {0x6f, 0x60, 0xfd, 0};
         static const uint8_t flap_adjust[] = {0x6f, 0x60, 0xfd, 3};
         uint8_t rom[258] = {0x62, 0xf3, 0x01};
-        const char *profile = !strcmp(mode, "bm3-unknown") ? "BM3_R #UNKNOWN" : "BM3_R #011000";
+        const char *profile = (!strcmp(mode, "bm3-unknown") ||
+                               !strncmp(mode, "bm3-s55", 7)) ?
+                              "BM3_R #UNKNOWN" : "BM3_R #011000";
         memcpy(rom + 3, profile, strlen(profile));
         fake_dme_raw("2C03F301", clear, sizeof clear);
         fake_dme_raw("2C02F30124807FFE5000FF", define, sizeof define);
@@ -92,6 +96,39 @@ int most_fake_bind(void)
         fake_dme_raw("2F60FD00", flap_auto, sizeof flap_auto);
         fake_dme_raw("2F60FD0314FE", flap_adjust, sizeof flap_adjust);
         fake_dme_raw("2F60FD032328", flap_adjust, sizeof flap_adjust);
+    }
+    if (!strncmp(mode, "bm3-s55", 7)) {
+        static const uint8_t f101[] = {
+            0x62,0xF1,0x01,0x01,0x01,0x00,0x05,0x17,0x11,0x30,0x8F,0x04,0xD2,0x01,0x00,0x00,
+            0x10,0x00,0x00,0x00,0x01,0x00,0x00,0x19,0xDE,0x0A,0x13,0x01,0x06,0x00,0x00,0x1A,
+            0x90,0x3C,0x00,0x01,0x08,0x00,0x00,0x20,0x00,0x1E,0x00,0x01,0x08,0x00,0x00,0x40,
+            0x01,0x1E,0x00,0x01,0x05,0x00,0x00,0x0B,0x0A,0x00,0x34,0x01
+        };
+        uint8_t identify[260] = {0x71,0x01,0x02,0x05,0xFF};
+        static const uint8_t map_write[] = {0x7D};
+        static const uint8_t map_read[] = {0x63,0x02};
+        static const uint8_t burble_enable[] = {0x63,0x01};
+        static const uint8_t write_ok[] = {0x7D};
+        static const uint8_t burble_timing[] = {
+            0x63,0xF0,0xF0,0xF0,0xF0,0xF0,0xF0,0xF0,0xF0,0xF0,0xF0,0xF0,0xF0,
+            0xF0,0xF0,0xF0,0xF0,0xF0,0xF0,0xF0,0xF0,0xF0,0xF0,0xF0,0xF0
+        };
+        memcpy(identify + 5 + 9, "#MEVD17.2.G________#C1#DST#BM3_", 31);
+        memcpy(identify + 5 + 104, "~|~________#", 12);
+        memcpy(identify + 5 + 124, "#500_S55_", 9);
+        if (!strcmp(mode, "bm3-s55-invalid")) identify[5 + 124] = 'X';
+        fake_dme_raw("22F101", f101, sizeof f101);
+        fake_dme_raw("3101020508000040011E0001", identify, sizeof identify);
+        fake_dme_raw("3D14D0016006020201", map_write, sizeof map_write);
+        fake_dme_raw("2314D001600601", map_read, sizeof map_read);
+        fake_dme_raw("2314D001609901", burble_enable, sizeof burble_enable);
+        fake_dme_raw("2314D001611618", burble_timing, sizeof burble_timing);
+        fake_dme_raw("3D14D001611609F0F0F0F0F0F0F0F0F0", write_ok, sizeof write_ok);
+        fake_dme_raw("3D14D001611F09F0F0F0F0F0F0F0F0F0", write_ok, sizeof write_ok);
+        fake_dme_raw("3D14D001612806F0F0F0F0F0F0", write_ok, sizeof write_ok);
+        fake_dme_raw("3D14D00160990101", write_ok, sizeof write_ok);
+        if (!strcmp(mode, "bm3-s55-write-refuse"))
+            fake_dme_refuse("3D14D001611F", 0x22, 1);
     }
     fake_dme_raw("1902AF", codes, sizeof codes);
     fake_dme_raw("14FFFFFF", cleared, sizeof cleared);
